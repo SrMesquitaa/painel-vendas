@@ -12,9 +12,11 @@ const NOMES = {
 const BASE = "https://www.hapvida.com.br/pls/webhap/";
 const PKG = "webNewControleRelatorio";
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36";
+// O campo de data dos dois é o mês (mm/aaaa). No Plano Empresa o tipo de contrato precisa ser escolhido (1 = PIM, 2 = PME).
 const RELS = [
-  { tipo: "INDIVIDUAL", form: "AdmProdVendedor" },
-  { tipo: "EMPRESA", form: "AdmProdVendedorEmp" },
+  { tipo: "INDIVIDUAL", form: "AdmProdVendedor", fixos: {} },
+  { tipo: "EMPRESA PIM", form: "AdmProdVendedorEmp", fixos: { vtpContrato: "1" } },
+  { tipo: "EMPRESA PME", form: "AdmProdVendedorEmp", fixos: { vtpContrato: "2" } },
 ];
 
 async function post(url, params, timeout = 600_000) {
@@ -72,12 +74,13 @@ function lerForm(h) {
 }
 
 /** Preenche: o 1º campo de data com o início, o 2º com o fim; o resto fica no padrão do formulário. */
-function preencher(campos, inicio, fim) {
+function preencher(campos, inicio, fim, fixos = {}) {
   const p = {};
   const datas = campos.filter((c) => c.tipo !== "select" && (/dat|dt|ini|fim/i.test(c.nome) || /^\d{2}\/\d{2}\/\d{4}$/.test(c.valor || "")));
   for (const c of campos) p[c.nome] = c.valor ?? (c.opcoes[0] || "");
   if (datas[0]) p[datas[0].nome] = inicio;
   if (datas[1]) p[datas[1].nome] = fim;
+  for (const [k, v] of Object.entries(fixos)) if (k in p) p[k] = v;
   for (const [k, v] of Object.entries(EXTRA)) if (k !== "datas" && k !== "praca") p[k] = v;
   return p;
 }
@@ -87,7 +90,7 @@ async function umRelatorio(sess, codigo, rel, inicio, fim) {
   const { html: hf } = await post(BASE + `${PKG}.${rel.form}`, { ...sess }, 120_000);
   const f = lerForm(hf);
   if (!f.acao) throw new Error(`${rel.form}: formulário não encontrado (${texto(hf).slice(0, 120)})`);
-  const params = preencher(f.campos, inicio, fim);
+  const params = preencher(f.campos, inicio, fim, rel.fixos);
   const { html } = await post(BASE + `${PKG}.${f.acao}`, { ...sess, ...params });
   return { f, params, html };
 }
@@ -100,9 +103,11 @@ if (!pracas.length) { console.error("HAPVIDA_PRACAS vazio."); process.exit(1); }
 
 const dd = (d) => `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
 const hoje = new Date(new Date().toLocaleString("en-US", { timeZone: "America/Sao_Paulo" }));
-const inicio = (process.env.PV_INICIO || "").trim() || dd(new Date(hoje.getFullYear(), hoje.getMonth() - 1, 1));
-const fim = (process.env.PV_FIM || "").trim() || dd(new Date(hoje.getFullYear(), hoje.getMonth(), 0));
-console.log(`Produção por vendedor de ${inicio} a ${fim} em ${pracas.length} praças`);
+// mês do relatório (mm/aaaa): PV_INICIO aceita "11/2026" ou "01/11/2026"; vazio = mês passado
+const mesDe = (s) => { const m = String(s || "").trim().match(/(\d{1,2})\/(\d{4})$/); return m ? `${m[1].padStart(2, "0")}/${m[2]}` : ""; };
+const inicio = mesDe(process.env.PV_INICIO) || dd(new Date(hoje.getFullYear(), hoje.getMonth() - 1, 1)).slice(3);
+const fim = inicio;
+console.log(`Produção por vendedor do mês ${inicio} em ${pracas.length} praças`);
 
 if (process.env.SONDAR) {
   const p = pracas.find((x) => x.codigo === (EXTRA.praca || process.env.PV_PRACA || "156")) || pracas[0];
