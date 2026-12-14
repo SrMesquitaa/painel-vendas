@@ -78,7 +78,7 @@ function preencher(campos, inicio, fim) {
   for (const c of campos) p[c.nome] = c.valor ?? (c.opcoes[0] || "");
   if (datas[0]) p[datas[0].nome] = inicio;
   if (datas[1]) p[datas[1].nome] = fim;
-  for (const [k, v] of Object.entries(EXTRA)) p[k] = v;
+  for (const [k, v] of Object.entries(EXTRA)) if (k !== "datas" && k !== "praca") p[k] = v;
   return p;
 }
 const EXTRA = Object.fromEntries(String(process.env.PV_EXTRA || "").split(/[;&]/).map((x) => x.split("=")).filter((x) => x[0]).map(([k, v = ""]) => [k.trim(), v.trim()]));
@@ -105,8 +105,21 @@ const fim = (process.env.PV_FIM || "").trim() || dd(new Date(hoje.getFullYear(),
 console.log(`Produção por vendedor de ${inicio} a ${fim} em ${pracas.length} praças`);
 
 if (process.env.SONDAR) {
-  const p = pracas.find((x) => x.codigo === (process.env.PV_PRACA || "156")) || pracas[0];
+  const p = pracas.find((x) => x.codigo === (EXTRA.praca || process.env.PV_PRACA || "156")) || pracas[0];
   const sess = await login(p.codigo, p.senha);
+  // datas=01/11/2026,26/11/2026,...: só conta os registros de cada relatório em cada data
+  if (EXTRA.datas) {
+    for (const dt of EXTRA.datas.split(",").map((x) => x.trim()).filter(Boolean))
+      for (const rel of RELS) {
+        try {
+          const { html } = await umRelatorio(sess, p.codigo, rel, dt, dt);
+          const ls = linhasTabela(html);
+          const tot = ls.find((c) => /Total Registros/i.test(c[0] || "")) || [];
+          console.log(`SONDA ${p.codigo} ${dt} ${rel.tipo}: ${tot.join(" ")} | ex: ${(ls[2] || []).join(" ¦ ")}`);
+        } catch (e) { console.log(`SONDA ${dt} ${rel.tipo}: erro ${e?.message || e}`); }
+      }
+    process.exit(0);
+  }
   for (const rel of RELS) {
     try {
       const { f, params, html } = await umRelatorio(sess, p.codigo, rel, inicio, fim);
