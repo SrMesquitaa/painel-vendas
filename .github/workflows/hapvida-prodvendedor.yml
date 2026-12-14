@@ -1,0 +1,42 @@
+name: Hapvida - produção por vendedor
+
+on:
+  workflow_dispatch:
+    inputs:
+      inicio:
+        description: "Data inicial (dd/mm/aaaa). Vazio = 1º dia do mês passado"
+        type: string
+        default: ""
+      fim:
+        description: "Data final (dd/mm/aaaa). Vazio = último dia do mês passado"
+        type: string
+        default: ""
+      sondar:
+        description: "Só testar os formulários (não grava)"
+        type: boolean
+        default: false
+      extra:
+        description: "Campos extras do formulário (nome=valor;nome=valor), opcional"
+        type: string
+        default: ""
+
+jobs:
+  coletar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: scripts/hapvida
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node prodvendedor.mjs
+        env:
+          HAPVIDA_PRACAS: ${{ secrets.HAPVIDA_PRACAS }}
+          PAINEL_TOKEN: ${{ secrets.PAINEL_TOKEN }}
+          PV_INICIO: ${{ inputs.inicio }}
+          PV_FIM: ${{ inputs.fim }}
+          PV_EXTRA: ${{ inputs.extra }}
+          SONDAR: ${{ inputs.sondar && '1' || '' }}
