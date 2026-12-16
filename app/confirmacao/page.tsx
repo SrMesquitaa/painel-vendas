@@ -2,7 +2,7 @@ import Link from "next/link";
 import { exigirTela } from "@/lib/auth";
 import { getDados } from "@/lib/data";
 import { daEquipe, filtrarPeriodo, multi, um, montarLink } from "@/lib/consulta";
-import { rotuloPraca } from "@/lib/pracas";
+import { rotuloPraca, ordemPraca } from "@/lib/pracas";
 import { montarConfirmacoes, montarConfirmacoesSp, STATUS_CONF, ORIGEM_CONF, mesReferencia, somaMes, hoje, horaBR, type StatusConf, type Confirmacao, type OrigemConf } from "@/lib/cobranca";
 import { brl, brlCurto, int, dataBR, mesBR, titulo } from "@/lib/formato";
 import Topo from "@/components/Topo";
@@ -12,6 +12,10 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const POR_PAGINA = 50;
+
+/** praça da venda (as filiais de SP viram SP Capital) e o nome sem o código, como aparece na tabela */
+const pracaDe = (c: { filial: string }) => (c.filial ? (/NDI SP/i.test(c.filial) ? "0241" : c.filial) : "");
+const nomePraca = (p: string) => (p ? rotuloPraca(p).replace(/\s*\([^)]*\)$/, "") : "—");
 const ORDEM: StatusConf[] = ["pago", "programado", "a_programar", "aguardando", "nao_entrou"];
 
 function Selo({ s }: { s: StatusConf }) {
@@ -57,15 +61,17 @@ export default async function Confirmacoes({ searchParams }: { searchParams: Pro
     vendedor: multi(spTodos.vendedor),
     status: multi(spTodos.status).filter((x): x is StatusConf => x in STATUS_CONF),
     origem: multi(spTodos.origem).filter((x): x is OrigemConf => x in ORIGEM_CONF),
+    praca: multi(spTodos.praca),
     q: (sp.q || "").trim(),
     pagina: Math.max(1, Number(sp.pagina) || 1),
   };
   const link = (muda: Record<string, string | number | string[]>) =>
-    montarLink("/confirmacao", { periodo: f.periodo, supervisor: f.supervisor, vendedor: f.vendedor, status: f.status, origem: f.origem, q: f.q, ...muda });
+    montarLink("/confirmacao", { periodo: f.periodo, supervisor: f.supervisor, vendedor: f.vendedor, status: f.status, origem: f.origem, praca: f.praca, q: f.q, ...muda });
 
   const filtrar = (ls: Confirmacao[], ignorar: string[] = []) => {
     let r = ignorar.includes("periodo") ? ls : filtrarPeriodo(ls, f.periodo);
     if (!ignorar.includes("origem") && f.origem.length) r = r.filter((c) => f.origem.includes(c.origem));
+    if (!ignorar.includes("praca") && f.praca.length) r = r.filter((c) => f.praca.includes(pracaDe(c)));
     if (!ignorar.includes("supervisor") && f.supervisor.length) r = r.filter((c) => f.supervisor.includes(c.supervisor));
     if (!ignorar.includes("vendedor") && f.vendedor.length) r = r.filter((c) => f.vendedor.includes(c.vendedor));
     if (!ignorar.includes("q") && f.q) {
@@ -147,8 +153,9 @@ export default async function Confirmacoes({ searchParams }: { searchParams: Pro
             supervisores={mostrarSup ? supervisoresLista.map((s) => ({ valor: s, rotulo: titulo(s) })) : null}
             vendedores={vendedores.map((v) => ({ valor: v, rotulo: titulo(v) }))}
             status={ORDEM.map((k) => ({ valor: k, rotulo: STATUS_CONF[k].label }))}
-            valores={{ periodo: f.periodo, supervisor: f.supervisor, vendedor: f.vendedor, status: f.status, q: f.q, origem: f.origem }}
+            valores={{ periodo: f.periodo, supervisor: f.supervisor, vendedor: f.vendedor, status: f.status, q: f.q, origem: f.origem, praca: f.praca }}
             origens={(Object.keys(ORIGEM_CONF) as OrigemConf[]).filter((o) => todas.some((c) => c.origem === o)).map((o) => ({ valor: o, rotulo: ORIGEM_CONF[o] }))}
+            pracas={[...new Set(todas.map(pracaDe).filter(Boolean))].sort(ordemPraca).map((p) => ({ valor: p, rotulo: nomePraca(p) }))}
           />
           <p className="muted small" style={{ margin: "8px 2px 0" }}>
             O período é o mês do pagamento ao vendedor. Quando ainda não tem data, vale o mês em que a parcela do cliente entrou ou deveria entrar.
@@ -271,7 +278,7 @@ export default async function Confirmacoes({ searchParams }: { searchParams: Pro
                         {mostrarSup && <div className="muted small so-pc">{titulo(c.supervisor)}</div>}
                       </td>
                       <td data-r="Origem"><div className="orig-conf"><span className="tag">{ORIGEM_CONF[c.origem]}</span><span className="parc-linha">{c.parcela}ª parcela</span></div></td>
-                      <td data-r="Praça">{c.filial ? rotuloPraca(/NDI SP/i.test(c.filial) ? "0241" : c.filial).replace(/\s*\([^)]*\)$/, "") : "—"}</td>
+                      <td data-r="Praça">{nomePraca(pracaDe(c))}</td>
                       <td className="r num" data-r="Comissão">
                         {brl(c.valor)}
                         {c.pct && <div className="muted small">{c.pct}</div>}
