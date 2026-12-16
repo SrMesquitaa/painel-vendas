@@ -2,6 +2,7 @@ import Link from "next/link";
 import { exigirTela } from "@/lib/auth";
 import { getDados } from "@/lib/data";
 import { daEquipe, filtrarPeriodo, multi, um, montarLink } from "@/lib/consulta";
+import { rotuloPraca } from "@/lib/pracas";
 import { montarConfirmacoes, montarConfirmacoesSp, STATUS_CONF, ORIGEM_CONF, mesReferencia, somaMes, hoje, horaBR, type StatusConf, type Confirmacao, type OrigemConf } from "@/lib/cobranca";
 import { brl, brlCurto, int, dataBR, mesBR, titulo } from "@/lib/formato";
 import Topo from "@/components/Topo";
@@ -250,6 +251,7 @@ export default async function Confirmacoes({ searchParams }: { searchParams: Pro
                     <th>Cliente / contrato</th>
                     <th>Vendedor</th>
                     <th>Origem</th>
+                    <th>Praça</th>
                     <th className="r">Comissão</th>
                     <th>Status</th>
                     <th>Parcelas</th>
@@ -269,6 +271,7 @@ export default async function Confirmacoes({ searchParams }: { searchParams: Pro
                         {mostrarSup && <div className="muted small so-pc">{titulo(c.supervisor)}</div>}
                       </td>
                       <td data-r="Origem"><div className="orig-conf"><span className="tag">{ORIGEM_CONF[c.origem]}</span><span className="parc-linha">{c.parcela}ª parcela</span></div></td>
+                      <td data-r="Praça">{c.filial ? rotuloPraca(/NDI SP/i.test(c.filial) ? "0241" : c.filial).replace(/\s*\([^)]*\)$/, "") : "—"}</td>
                       <td className="r num" data-r="Comissão">
                         {brl(c.valor)}
                         {c.pct && <div className="muted small">{c.pct}</div>}
