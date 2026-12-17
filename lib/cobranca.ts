@@ -87,8 +87,8 @@ export const STATUS_CONF: Record<StatusConf, { label: string; cor: string; ajuda
   nao_entrou: { label: "Não entrou", cor: "vermelho", ajuda: "A parcela do cliente deveria ter entrado há mais de um mês e não entrou (inadimplente)" },
 };
 
-export type OrigemConf = "ind_ne" | "pim_sp" | "ind_sp";
-export const ORIGEM_CONF: Record<OrigemConf, string> = { ind_ne: "Individual", pim_sp: "PIM SP", ind_sp: "Individual SP" };
+export type OrigemConf = "ind_ne" | "pim_sp" | "ind_sp" | "pme_sp";
+export const ORIGEM_CONF: Record<OrigemConf, string> = { ind_ne: "Individual", pim_sp: "PIM SP", ind_sp: "Individual SP", pme_sp: "PME SP" };
 
 export type Confirmacao = {
   id: string;
@@ -180,7 +180,7 @@ export function montarConfirmacoes(cs: Contrato150[], ref = mesReferencia()): Co
  * (às vezes futura): até a data (14h) é "programado"; depois, "pago". Repique, empresa, cancelado,
  * estorno e retido não são pagamento ao vendedor e ficam de fora.
  */
-export function montarConfirmacoesSp(pimInfo: Lancamento[], periciaInfo: Lancamento[]): Confirmacao[] {
+export function montarConfirmacoesSp(pimInfo: Lancamento[], periciaInfo: Lancamento[], mpeInfo: Lancamento[] = []): Confirmacao[] {
   type G = { origem: OrigemConf; chave: string; n: number; ls: Lancamento[] };
   const grupos = new Map<string, G>();
   const parcelasDe = new Map<string, Map<number, boolean>>(); // chave -> parcela -> paga
@@ -194,9 +194,9 @@ export function montarConfirmacoesSp(pimInfo: Lancamento[], periciaInfo: Lancame
       if (!Number.isFinite(n) || n < 1 || fora.has(l.status)) continue;
       // PIM: por empresa (5 primeiros); Individual SP: por família (titular + dependentes, 11 primeiros),
       // que é como o pagamento é lançado na coluna X
-      const chave = String(l.contrato || "").trim().toUpperCase().slice(0, origem === "pim_sp" ? 5 : 11);
+      const chave = String(l.contrato || "").trim().toUpperCase().slice(0, origem === "ind_sp" ? 11 : 5);
       if (!chave) continue;
-      const pagou = (l.status === "pago" && (!l.dataPgto || jaPago(l.dataPgto))) || (l.status === "programado" && jaPago(l.dataPgto));
+      const pagou = (l.status === "pago" && (!l.dataPgto || jaPago(l.dataPgto))) || (l.status === "programado" && jaPago(l.dataPgto || (origem === "pme_sp" ? l.dataPrevista : "")));
       const pm = parcelasDe.get(origem + chave) || parcelasDe.set(origem + chave, new Map()).get(origem + chave)!;
       pm.set(n, (pm.get(n) || false) || pagou);
       if (!entra(origem, l, n)) continue;
@@ -206,6 +206,8 @@ export function montarConfirmacoesSp(pimInfo: Lancamento[], periciaInfo: Lancame
   };
   somar("pim_sp", pimInfo);
   somar("ind_sp", periciaInfo);
+  // PME SP (aba MPE SP): já vem um lançamento por empresa + parcela, com a X (VL PAGO) do lote
+  somar("pme_sp", mpeInfo);
 
   // Valor que o vendedor recebe = coluna X (VL PAGO) da NDI SP, como lançamos — não a coluna O (VL COMISSAO).
   // A X vem lançada numa linha só e cobre o pagamento inteiro: no PIM, por empresa + parcela + data;
@@ -214,7 +216,7 @@ export function montarConfirmacoesSp(pimInfo: Lancamento[], periciaInfo: Lancame
   // ou 50% (PIM: sobre o VL BASE; Individual SP: sobre o VL COMISSAO), que é a regra de quase todos.
   const valorVend = new Map<Lancamento, number>();
   const repartir = (origem: OrigemConf, lista: Lancamento[]) => {
-    const peso = (l: Lancamento) => Math.max(0, origem === "pim_sp" ? l.valorBase || 0 : l.valor || 0);
+    const peso = (l: Lancamento) => Math.max(0, origem === "ind_sp" ? l.valor || 0 : l.valorBase || 0);
     // sem X: o % da coluna V (ex.: "PAGO 25%") ou, sem % lá, 50%
     const fator = (l: Lancamento) => {
       const m = (l.statusTexto || "").match(/(\d+(?:[.,]\d+)?)\s*%/);
@@ -226,7 +228,7 @@ export function montarConfirmacoesSp(pimInfo: Lancamento[], periciaInfo: Lancame
       if (!entra(origem, l, n) || fora.has(l.status)) continue;
       // a X às vezes é lançada antes da data de pagamento: o bloco vale com ou sem data
       const c = String(l.contrato || "").trim().toUpperCase();
-      const k = [l.codVendedor, l.dataPgto || "", origem === "pim_sp" ? c.slice(0, 5) : c.slice(0, 11), n].join("|");
+      const k = [l.codVendedor, l.dataPgto || "", origem === "ind_sp" ? c.slice(0, 11) : c.slice(0, 5), n].join("|");
       (blocos.get(k) || blocos.set(k, []).get(k)!).push(l);
     }
     for (const ls of blocos.values()) {
@@ -237,12 +239,14 @@ export function montarConfirmacoesSp(pimInfo: Lancamento[], periciaInfo: Lancame
   };
   repartir("pim_sp", pimInfo);
   repartir("ind_sp", periciaInfo);
+  repartir("pme_sp", mpeInfo);
 
   const out: Confirmacao[] = [];
   for (const [k, g] of grupos) {
     // nome da linha onde a X foi lançada (no Individual SP, normalmente o titular)
     const l0 = g.ls.find((l) => (l.vlPagoPlan || 0) > 0) || g.ls[0];
-    const dt = g.ls.reduce((m, l) => (l.dataPgto > m ? l.dataPgto : m), "");
+    // PME SP: pagamento futuro fica em dataPrevista (o lançamento é "programado")
+    const dt = g.ls.reduce((m, l) => { const d = l.dataPgto || (g.origem === "pme_sp" ? l.dataPrevista : ""); return d > m ? d : m; }, "");
     const marcadoPago = g.ls.some((l) => l.status === "pago");
     const status: StatusConf = dt ? (jaPago(dt) ? "pago" : "programado") : marcadoPago ? "pago" : "a_programar";
     const venc = g.ls.reduce((m, l) => (!m || (l.dataVenda && l.dataVenda < m) ? l.dataVenda : m), "");
