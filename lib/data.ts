@@ -352,7 +352,10 @@ export function montarMpe(rows: string[][]): Lancamento[] {
     if (Number.isFinite(n)) m.set(n, (m.get(n) || false) || statusNdi(x.status) === "pago");
   }
   return [...grupos.values()].map((x) => {
-    const st = statusNdi(x.status);
+    // "PAGO" com data de pagamento futura: ainda é programado (a planilha já deixa lançado o próximo pagamento)
+    const st0 = statusNdi(x.status);
+    const futuro = st0 === "pago" && !!x.dtPg && x.dtPg > hojeISO();
+    const st: StatusKey = futuro ? "programado" : st0;
     const pct = Number((x.status.match(/(\d+)\s*%/) || [])[1]) || 100;
     const valor = x.pago || Math.round(x.base * pct) / 100;
     const data = x.dtPg || x.venc;
@@ -379,6 +382,7 @@ export function montarMpe(rows: string[][]): Lancamento[] {
       dataPrevista: st === "pago" ? "" : x.dtPg,
       status: st,
       statusTexto: x.status,
+      vlPagoPlan: x.pago,
       repique: false,
       parcela2: "nao_prevista" as Parcela,
       parcela3: "nao_prevista" as Parcela,
@@ -515,7 +519,7 @@ export function montarAdiantamento(rows: string[][], fonte: FonteKey): Lancament
 // ======================= carga + cache =======================
 
 // pimInfo: aba PIM (só informação das notas, não é pagamento) — usada nas análises de repique / sem adesão
-type Cache = { lancamentos: Lancamento[]; pimInfo: Lancamento[]; periciaInfo: Lancamento[]; contratos150: Contrato150[]; atualizadoEm: Date; erros: string[]; tentarDepois?: number };
+type Cache = { lancamentos: Lancamento[]; pimInfo: Lancamento[]; periciaInfo: Lancamento[]; mpeInfo?: Lancamento[]; contratos150: Contrato150[]; atualizadoEm: Date; erros: string[]; tentarDepois?: number };
 let cache: Cache | null = null;
 
 // Apelidos de supervisor (aba "Apelidos" da planilha Acessos Painel):
@@ -669,10 +673,12 @@ async function carregar(): Promise<Cache> {
     // PME SP em leitura separada: se a aba mudar de nome, as outras de SP continuam aparecendo
     lerAbasColunas(s, [{ aba: config.abaMpe, nomes: COL_MPE }], []),
   ]);
+  const mpeTodos = montarMpe(mpe);
   const lancamentos = [
     ...montarPagamentos(pag, p150),
     ...montarAdiantamento(apim, "pim_sp"),
-    ...montarMpe(mpe),
+    // PME SP: só a 1ª parcela é adesão; da 2ª em diante vai para a tela de Confirmação (mpeInfo)
+    ...mpeTodos.filter((l) => !(parseInt(l.parcela, 10) > 1)),
     ...montarAdiantamento(aind, "ind_sp"),
     ...montarNdi(vpim, "vit_pim"),
     ...montarNdi(vind, "vit_ind"),
@@ -689,8 +695,9 @@ async function carregar(): Promise<Cache> {
   lancamentos.sort((a, b) => vitalicioPorUltimo(a.fonte) - vitalicioPorUltimo(b.fonte) || b.dataVenda.localeCompare(a.dataVenda));
   const periciaInfo = montarNdi(per, "ind_sp");
   const contratos150 = montarContratos150(p150);
-  for (const l of [...lancamentos, ...pimInfo, ...periciaInfo, ...contratos150]) l.supervisor = apelidar(l.supervisor);
-  return { lancamentos, pimInfo, periciaInfo, contratos150, atualizadoEm: new Date(), erros };
+  const mpeInfo = mpeTodos;
+  for (const l of [...lancamentos, ...pimInfo, ...periciaInfo, ...contratos150, ...mpeInfo.filter((l) => parseInt(l.parcela, 10) > 1)]) l.supervisor = apelidar(l.supervisor);
+  return { lancamentos, pimInfo, periciaInfo, mpeInfo, contratos150, atualizadoEm: new Date(), erros };
 }
 
 /** Pgtos 150% inteira (a partir de 2024), para as telas de confirmação e inadimplência. */
@@ -708,21 +715,21 @@ function montarContratos150(p150: string[][]): Contrato150[] {
 // ---- fotografia no Vercel Blob (servidor novo abre rápido, sem ler todas as planilhas) ----
 /** Troque a versão quando mudar o formato dos lançamentos, para um servidor novo não abrir com a fotografia antiga. */
 const SNAP_DADOS = "dados-v3";
-type SnapDados = { lancamentos: Lancamento[]; pimInfo: Lancamento[]; periciaInfo?: Lancamento[]; contratos150?: Contrato150[]; atualizadoEm: string };
+type SnapDados = { lancamentos: Lancamento[]; pimInfo: Lancamento[]; periciaInfo?: Lancamento[]; mpeInfo?: Lancamento[]; contratos150?: Contrato150[]; atualizadoEm: string };
 let iniciando: Promise<void> | null = null;
 async function iniciarDoSnapshot() {
   if (cache || isDemo) return;
   if (!iniciando)
     iniciando = (async () => {
       const s = await lerSnapshot<SnapDados>(SNAP_DADOS);
-      if (s?.lancamentos?.length && !cache) cache = { lancamentos: s.lancamentos, pimInfo: s.pimInfo || [], periciaInfo: s.periciaInfo || [], contratos150: s.contratos150 || [], atualizadoEm: new Date(s.atualizadoEm), erros: [] };
+      if (s?.lancamentos?.length && !cache) cache = { lancamentos: s.lancamentos, pimInfo: s.pimInfo || [], periciaInfo: s.periciaInfo || [], mpeInfo: s.mpeInfo || [], contratos150: s.contratos150 || [], atualizadoEm: new Date(s.atualizadoEm), erros: [] };
     })().finally(() => (iniciando = null));
   await iniciando;
 }
 /** Grava a fotografia dos dados atuais (usada pela atualização automática). */
 export async function salvarSnapshotDados() {
   if (cache && !cache.erros.length && cache.lancamentos.length)
-    await salvarSnapshot(SNAP_DADOS, { lancamentos: cache.lancamentos, pimInfo: cache.pimInfo, periciaInfo: cache.periciaInfo, contratos150: cache.contratos150, atualizadoEm: cache.atualizadoEm.toISOString() } satisfies SnapDados);
+    await salvarSnapshot(SNAP_DADOS, { lancamentos: cache.lancamentos, pimInfo: cache.pimInfo, periciaInfo: cache.periciaInfo, mpeInfo: cache.mpeInfo, contratos150: cache.contratos150, atualizadoEm: cache.atualizadoEm.toISOString() } satisfies SnapDados);
 }
 
 export async function getDados(forcar = false): Promise<Cache> {
