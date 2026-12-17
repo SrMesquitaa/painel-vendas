@@ -27,6 +27,7 @@ export type Usuario = {
   demo?: boolean; // perfil "VENDEDOR DEMO": dados do vendedor com nomes, códigos e valores fictícios (apresentações)
   tirarVend?: string[]; // aba "Ajuste de equipe": vendedores (nome normalizado) que saem da visão deste login
   incluirVend?: string[]; // aba "Ajuste de equipe": vendedores que entram na visão deste login (de outra equipe)
+  ocultar?: string[]; // aba "Ocultar lançamento": contratos/usuários (código) que não aparecem para este login
 };
 export type Sessao = Omit<Usuario, "senhaHash" | "linha">;
 
@@ -221,7 +222,8 @@ export async function getSessao(): Promise<Sessao | null> {
     const trocarSenha = u.trocarSenha && !payload.senhaOk;
     const r = (await restricoes()).get(u.login);
     const aj = u.perfil === "supervisor" || u.perfil === "gerente" ? (await ajustesEquipe()).get(u.login) : undefined;
-    return { login: u.login, nome: u.demo ? VEND_DEMO.nome : u.nome, perfil: u.perfil, supervisores: u.supervisores, ativo: u.ativo, trocarSenha, codigos: u.codigos, nomesVend: u.nomesVend, ...(u.demo ? { demo: true } : {}), ...(r ? { telas: r.telas, semEstorno: r.semEstorno, soParcela1: r.soParcela1 } : {}), ...(aj ? { tirarVend: aj.tirar, incluirVend: aj.incluir } : {}) };
+    const oc = (await ocultos()).get(chaveLogin(u.login));
+    return { login: u.login, nome: u.demo ? VEND_DEMO.nome : u.nome, perfil: u.perfil, supervisores: u.supervisores, ativo: u.ativo, trocarSenha, codigos: u.codigos, nomesVend: u.nomesVend, ...(u.demo ? { demo: true } : {}), ...(r ? { telas: r.telas, semEstorno: r.semEstorno, soParcela1: r.soParcela1 } : {}), ...(aj ? { tirarVend: aj.tirar, incluirVend: aj.incluir } : {}), ...(oc ? { ocultar: oc } : {}) };
   } catch {
     return null;
   }
@@ -268,6 +270,31 @@ async function restricoes(): Promise<Map<string, Restricao>> {
     if (!cacheRestr) return new Map();
   }
   return cacheRestr.mapa;
+}
+
+// ---------- lançamentos escondidos de um login (aba "Ocultar lançamento" do Acessos Painel) ----------
+// A = login ou CPF, B = contrato / código do usuário (como aparece no painel), C = motivo.
+// O lançamento continua nas planilhas e para todos os outros acessos; só some da visão desse login.
+const ABA_OCULTAR = "Ocultar lançamento";
+const chaveLogin = (l: string) => { const t = String(l || "").trim().toLowerCase(); const d = t.replace(/\D/g, ""); return d.length === 11 && /^[\d.\-\s]+$/.test(t) ? d : t; };
+let cacheOcultar: { mapa: Map<string, string[]>; em: number } | null = null;
+async function ocultos() {
+  if (isDemo || !config.acessosSheetId) return new Map<string, string[]>();
+  if (cacheOcultar && Date.now() - cacheOcultar.em < 5 * 60_000) return cacheOcultar.mapa;
+  try {
+    const [rows] = await batchGet(config.acessosSheetId, [`'${ABA_OCULTAR}'!A2:B`]);
+    const mapa = new Map<string, string[]>();
+    for (const r of rows) {
+      const login = chaveLogin(r[0] || "");
+      const cod = String(r[1] || "").trim().toUpperCase();
+      if (!login || !cod) continue;
+      mapa.set(login, [...(mapa.get(login) || []), cod]);
+    }
+    cacheOcultar = { mapa, em: Date.now() };
+  } catch {
+    if (!cacheOcultar) cacheOcultar = { mapa: new Map(), em: Date.now() };
+  }
+  return cacheOcultar.mapa;
 }
 
 // ---------- ajuste de equipe (aba "Ajuste de equipe" do Acessos Painel) ----------
