@@ -51,7 +51,7 @@ export default async function Confirmacoes({ searchParams }: { searchParams: Pro
   // refeito quando os dados mudam, ao virar o dia e às 14h (quando os pagamentos do dia passam a contar como pagos)
   const momento = hoje() + (horaBR() >= 14 ? "T" : "M");
   if (!memo || memo.ref !== dados.contratos150 || memo.ref2 !== dados.pimInfo || memo.dia !== momento)
-    memo = { ref: dados.contratos150, ref2: dados.pimInfo, dia: momento, lista: [...montarConfirmacoes(dados.contratos150), ...montarConfirmacoesSp(dados.pimInfo, dados.periciaInfo)] };
+    memo = { ref: dados.contratos150, ref2: dados.pimInfo, dia: momento, lista: [...montarConfirmacoes(dados.contratos150), ...montarConfirmacoesSp(dados.pimInfo, dados.periciaInfo, dados.mpeInfo || [])] };
   const todas = daEquipe(memo.lista, sessao);
 
   const mesAtual = hoje().slice(0, 7);
