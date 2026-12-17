@@ -91,11 +91,15 @@ export function daEquipe<T extends { supervisor: string; codVendedor?: string; v
 
 /** Vendedor: só o que é dele — pelo código de vendedor OU pelo nome.
  *  (nas planilhas de SP o CD VENDEDOR é o código da equipe, compartilhado; lá quem identifica é o nome) */
-function dele<T extends { codVendedor?: string; vendedor?: string }>(todos: T[], s: Sessao): T[] {
+function dele<T extends { codVendedor?: string; vendedor?: string; contrato?: string }>(todos: T[], s: Sessao): T[] {
   const cods = new Set((s.codigos || []).map((c) => c.trim()));
   const nomes = new Set(s.nomesVend || []);
   if (!cods.size && !nomes.size) return [];
+  const oc = s.ocultar || [];
+  // aba "Ocultar lançamento": o mesmo contrato ou o usuário dele (3010X374868 / 3010X374868009)
+  const oculto = (c: string) => !!c && oc.some((o) => c === o || (o.length >= 9 && (c.startsWith(o) || o.startsWith(c)) && Math.abs(c.length - o.length) <= 3));
   const r = todos.filter((l) => {
+    if (oc.length && oculto(String(l.contrato || "").trim().toUpperCase())) return false;
     const c = String(l.codVendedor || "").trim();
     return (!!c && cods.has(c)) || (!!l.vendedor && nomes.has(norm(l.vendedor)));
   });
